@@ -122,7 +122,8 @@ jobs:
     needs: [meta, lint, build]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v4
-      - uses: nais/platform-build-push-sign@ae0236075640e67d9df9222cd5acb6a10fe99a76 # ratchet:nais/platform-build-push-sign@main
+      - id: build
+        uses: nais/platform-build-push-sign@ae0236075640e67d9df9222cd5acb6a10fe99a76 # ratchet:nais/platform-build-push-sign@main
         with:
           name: unleasherator
           multi-platform: "true"
@@ -131,3 +132,11 @@ jobs:
           extra_tags: ${{ needs.meta.outputs.version }}
           google_service_account: gh-unleasherator
           workload_identity_provider: ${{ secrets.NAIS_IO_WORKLOAD_IDENTITY_PROVIDER }}
+      - name: Tag main
+        if: github.ref == 'refs/heads/main'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          for image in europe-north1-docker.pkg.dev/nais-io/nais/images/unleasherator ghcr.io/nais/unleasherator; do
+            docker buildx imagetools create --tag "$image:main" "$image@$DIGEST"
+          done
