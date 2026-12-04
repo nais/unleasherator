@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PYTHON_VERSION: "3.9"
+  PYTHON_VERSION: "3.13"
   HELM_VERSION: v3.11.2
   IMAGE: europe-north1-docker.pkg.dev/nais-io/nais/images/unleasherator:main
   ARTIFACT_REGISTRY: europe-north1-docker.pkg.dev
