@@ -24,9 +24,9 @@ require (
 	google.golang.org/api v0.316.0
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
-	k8s.io/api v0.35.10
-	k8s.io/apimachinery v0.37.2
-	k8s.io/client-go v0.35.10
+	k8s.io/api v0.35.11
+	k8s.io/apimachinery v0.37.3
+	k8s.io/client-go v0.35.11
 	sigs.k8s.io/controller-runtime v0.22.5
 	sigs.k8s.io/controller-runtime/tools/setup-envtest v0.25.3
 	sigs.k8s.io/controller-tools v0.18.0
