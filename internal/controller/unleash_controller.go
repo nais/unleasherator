@@ -68,7 +68,7 @@ var (
 			Name: "unleasherator_unleash_status",
 			Help: "Status of Unleash instances",
 		},
-		[]string{"name", "status", "version", "release_channel"},
+		[]string{"namespace", "name", "status", "version", "release_channel"},
 	)
 
 	unleashPublished = prometheus.NewCounterVec(
@@ -128,7 +128,7 @@ func (r *UnleashReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			log.Info("Unleash resource not found. Ignoring since object must be deleted")
-			unleashStatus.DeletePartialMatch(prometheus.Labels{"name": req.Name})
+			unleashStatus.DeletePartialMatch(prometheus.Labels{"namespace": req.Namespace, "name": req.Name})
 			return ctrl.Result{Requeue: false}, nil
 		}
 		log.Error(err, "Failed to get Unleash")
@@ -1136,6 +1136,12 @@ func (r *UnleashReconciler) updateStatus(ctx context.Context, unleash *unleashv1
 		return err
 	}
 
+	setUnleashStatusMetric(unleash, status.Type, promGaugeValueForStatus(status.Status))
+
+	return nil
+}
+
+func setUnleashStatusMetric(unleash *unleashv1.Unleash, conditionType string, val float64) {
 	version := unleash.Status.Version
 	if version == "" {
 		version = "unknown"
@@ -1147,11 +1153,8 @@ func (r *UnleashReconciler) updateStatus(ctx context.Context, unleash *unleashv1
 
 	// Delete stale metrics with old label values (version/release_channel can change)
 	// before setting new ones to prevent alerts from matching outdated time series.
-	val := promGaugeValueForStatus(status.Status)
-	unleashStatus.DeletePartialMatch(prometheus.Labels{"name": unleash.Name, "status": status.Type})
-	unleashStatus.WithLabelValues(unleash.Name, status.Type, version, releaseChannel).Set(val)
-
-	return nil
+	unleashStatus.DeletePartialMatch(prometheus.Labels{"namespace": unleash.Namespace, "name": unleash.Name, "status": conditionType})
+	unleashStatus.WithLabelValues(unleash.Namespace, unleash.Name, conditionType, version, releaseChannel).Set(val)
 }
 
 // SetupWithManager sets up the controller with the Manager.

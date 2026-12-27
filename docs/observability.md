@@ -36,6 +36,8 @@ The Unleasherator controller manages several interconnected components:
 
 The Unleasherator controller exposes metrics across several dimensions:
 
+The `namespace` label below is the namespace of the resource. When Prometheus scrapes the controller through the chart's ServiceMonitor, it stores this label as `exported_namespace`, because `namespace` is then the namespace of the controller itself. Use `exported_namespace` in queries, dashboards and alerts.
+
 #### 1. ReleaseChannel Metrics
 
 **Purpose**: Monitor centralized image rollout management
@@ -56,7 +58,7 @@ The Unleasherator controller exposes metrics across several dimensions:
 
 | Metric                                     | Type    | Description                                               | Labels                        |
 | ------------------------------------------ | ------- | --------------------------------------------------------- | ----------------------------- |
-| `unleasherator_unleash_status`             | Gauge   | Status of Unleash instances (1=connected, 0=disconnected) | `namespace`, `name`, `status` |
+| `unleasherator_unleash_status`             | Gauge   | Status of Unleash instances (1=connected, 0=disconnected) | `namespace`, `name`, `status`, `version`, `release_channel` |
 | `unleasherator_federation_published_total` | Counter | Federation messages published                             | `state`, `status`             |
 
 #### 3. RemoteUnleash Metrics
@@ -284,7 +286,7 @@ groups:
       severity: warning
     annotations:
       summary: "ReleaseChannel rollout failed"
-      description: "ReleaseChannel {{ $labels.name }} in {{ $labels.namespace }} had a failed rollout."
+      description: "ReleaseChannel {{ $labels.name }} in {{ $labels.exported_namespace }} had a failed rollout."
 
   - alert: ReleaseChannelInstancesOutOfSync
     expr: |

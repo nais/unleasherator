@@ -576,7 +576,10 @@
               "status": true,
               "status 1": true,
               "status 2": true,
-              "version 2": true
+              "version 2": true,
+              "exported_namespace": true,
+              "exported_namespace 1": true,
+              "exported_namespace 2": true
             },
             "indexByName": {
               "Value #Connected": 2,
@@ -1679,15 +1682,17 @@
               "job": true,
               "pod": true,
               "service": true,
-              "status": true
+              "status": true,
+              "namespace": true
             },
             "indexByName": {
               "k8s_cluster_name": 0,
               "name": 2,
-              "namespace": 1
+              "exported_namespace": 1
             },
             "renameByName": {
-              "k8s_cluster_name": "Cluster"
+              "k8s_cluster_name": "Cluster",
+              "exported_namespace": "namespace"
             }
           }
         }
@@ -1813,15 +1818,17 @@
               "job": true,
               "pod": true,
               "service": true,
-              "status": true
+              "status": true,
+              "namespace": true
             },
             "indexByName": {
               "k8s_cluster_name": 0,
               "name": 2,
-              "namespace": 1
+              "exported_namespace": 1
             },
             "renameByName": {
-              "k8s_cluster_name": "Cluster"
+              "k8s_cluster_name": "Cluster",
+              "exported_namespace": "namespace"
             }
           }
         }

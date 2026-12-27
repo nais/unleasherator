@@ -109,7 +109,7 @@ spec:
         - alert: ReleaseChannelNoInstances
           expr: |
             unleasherator_releasechannel_instances_total == 0
-            and on(namespace, name) unleasherator_releasechannel_status >= 0
+            and on(exported_namespace, name) unleasherator_releasechannel_status >= 0
           for: {{ $alerts.noInstances.for }}
           labels:
             severity: {{ $alerts.noInstances.severity }}
@@ -126,9 +126,9 @@ spec:
         - alert: ReleaseChannelHighFailureRate
           expr: |
             (
-              sum by (namespace, name) (rate(unleasherator_releasechannel_rollouts_total{result="failed"}[1h]))
+              sum by (exported_namespace, name) (rate(unleasherator_releasechannel_rollouts_total{result="failed"}[1h]))
               /
-              (sum by (namespace, name) (rate(unleasherator_releasechannel_rollouts_total[1h])) > 0)
+              (sum by (exported_namespace, name) (rate(unleasherator_releasechannel_rollouts_total[1h])) > 0)
             ) > {{ $alerts.highFailureRate.threshold }}
           for: {{ $alerts.highFailureRate.for }}
           labels:
@@ -145,7 +145,7 @@ spec:
         # Health check failures - threshold prevents alerting on single transient failure
         - alert: ReleaseChannelHealthChecksFailing
           expr: |
-            sum by (namespace, name) (
+            sum by (exported_namespace, name) (
               rate(unleasherator_releasechannel_health_checks_total{result="failed"}[15m])
             ) > {{ $alerts.healthChecksFailing.threshold }}
           for: {{ $alerts.healthChecksFailing.for }}
@@ -164,7 +164,7 @@ spec:
         - alert: ReleaseChannelSlowRollout
           expr: |
             histogram_quantile(0.95,
-              sum by (namespace, name, le) (
+              sum by (exported_namespace, name, le) (
                 rate(unleasherator_releasechannel_rollout_duration_seconds_bucket[15m])
               )
             ) > {{ $alerts.slowRollout.thresholdSeconds }}
@@ -183,7 +183,7 @@ spec:
         # Conflict detection
         - alert: ReleaseChannelHighConflictRate
           expr: |
-            sum by (namespace, name) (
+            sum by (exported_namespace, name) (
               rate(unleasherator_releasechannel_conflicts_total[15m])
             ) > {{ $alerts.highConflictRate.threshold }}
           for: {{ $alerts.highConflictRate.for }}

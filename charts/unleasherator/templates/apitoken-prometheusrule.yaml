@@ -51,7 +51,7 @@ spec:
         - alert: ApiTokenNotCreated
           expr: |
             unleasherator_apitoken_status{status="Created"} == 0
-            unless on(namespace, name) unleasherator_apitoken_status{status="Failed"} == 1
+            unless on(exported_namespace, name) unleasherator_apitoken_status{status="Failed"} == 1
           for: {{ $alerts.notCreated.for }}
           labels:
             severity: {{ $alerts.notCreated.severity }}
@@ -68,9 +68,9 @@ spec:
         - alert: ApiTokenHighChurn
           expr: |
             (
-              sum by (namespace, name) (rate(unleasherator_apitoken_created_total[15m]))
+              sum by (exported_namespace, name) (rate(unleasherator_apitoken_created_total[15m]))
               +
-              sum by (namespace, name) (rate(unleasherator_apitoken_deleted_total[15m]))
+              sum by (exported_namespace, name) (rate(unleasherator_apitoken_deleted_total[15m]))
             ) > {{ $alerts.highChurn.threshold }}
           for: {{ $alerts.highChurn.for }}
           labels:
