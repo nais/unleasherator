@@ -508,7 +508,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "unleasherator_unleash_status{k8s_cluster_name=\"management\", status=\"Connected\"}",
+          "expr": "max by (exported_namespace, name, version) (unleasherator_unleash_status{k8s_cluster_name=\"management\", status=\"Connected\"})",
           "format": "table",
           "instant": true,
           "legendFormat": "__auto",
@@ -522,7 +522,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "unleasherator_unleash_status{k8s_cluster_name=\"management\", status=\"Reconciled\"}",
+          "expr": "max by (exported_namespace, name) (unleasherator_unleash_status{k8s_cluster_name=\"management\", status=\"Reconciled\"})",
           "format": "table",
           "hide": false,
           "instant": true,
@@ -534,63 +534,27 @@
       "title": "📋 Unleash Instances",
       "transformations": [
         {
-          "id": "seriesToColumns",
-          "options": {
-            "byField": "name"
-          }
+          "id": "merge",
+          "options": {}
         },
         {
           "id": "organize",
           "options": {
             "excludeByName": {
-              "Time": true,
-              "Time 1": true,
-              "Time 2": true,
-              "__name__": true,
-              "__name__ 1": true,
-              "__name__ 2": true,
-              "container": true,
-              "container 1": true,
-              "container 2": true,
-              "endpoint": true,
-              "endpoint 1": true,
-              "endpoint 2": true,
-              "instance": true,
-              "instance 1": true,
-              "instance 2": true,
-              "job": true,
-              "job 1": true,
-              "job 2": true,
-              "k8s_cluster_name": true,
-              "k8s_cluster_name 1": true,
-              "k8s_cluster_name 2": true,
-              "namespace": true,
-              "namespace 1": true,
-              "namespace 2": true,
-              "pod": true,
-              "pod 1": true,
-              "pod 2": true,
-              "service": true,
-              "service 1": true,
-              "service 2": true,
-              "status": true,
-              "status 1": true,
-              "status 2": true,
-              "version 2": true,
-              "exported_namespace": true,
-              "exported_namespace 1": true,
-              "exported_namespace 2": true
+              "Time": true
             },
             "indexByName": {
-              "Value #Connected": 2,
-              "Value #Reconciled": 3,
-              "name": 0,
-              "version 1": 1
+              "exported_namespace": 0,
+              "name": 1,
+              "version": 2,
+              "Value #Connected": 3,
+              "Value #Reconciled": 4
             },
             "renameByName": {
+              "exported_namespace": "namespace",
+              "version": "Version",
               "Value #Connected": "Connected",
-              "Value #Reconciled": "Reconciled",
-              "version 1": "Version"
+              "Value #Reconciled": "Reconciled"
             }
           }
         }
@@ -1485,7 +1449,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "unleasherator_remoteunleash_status{k8s_cluster_name=~\"$cluster\", k8s_cluster_name!=\"management\", status=\"Connected\"}",
+          "expr": "max by (k8s_cluster_name, exported_namespace, name) (unleasherator_remoteunleash_status{k8s_cluster_name=~\"$cluster\", k8s_cluster_name!=\"management\", status=\"Connected\"})",
           "format": "table",
           "instant": true,
           "legendFormat": "__auto",
@@ -1499,7 +1463,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "unleasherator_remoteunleash_status{k8s_cluster_name=~\"$cluster\", k8s_cluster_name!=\"management\", status=\"Reconciled\"}",
+          "expr": "max by (k8s_cluster_name, exported_namespace, name) (unleasherator_remoteunleash_status{k8s_cluster_name=~\"$cluster\", k8s_cluster_name!=\"management\", status=\"Reconciled\"})",
           "format": "table",
           "hide": false,
           "instant": true,
@@ -1511,57 +1475,27 @@
       "title": "🔗 RemoteUnleash Instances",
       "transformations": [
         {
-          "id": "seriesToColumns",
-          "options": {
-            "byField": "name"
-          }
+          "id": "merge",
+          "options": {}
         },
         {
           "id": "organize",
           "options": {
             "excludeByName": {
-              "Time": true,
-              "Time 1": true,
-              "Time 2": true,
-              "__name__": true,
-              "__name__ 1": true,
-              "__name__ 2": true,
-              "container": true,
-              "container 1": true,
-              "container 2": true,
-              "endpoint": true,
-              "endpoint 1": true,
-              "endpoint 2": true,
-              "instance": true,
-              "instance 1": true,
-              "instance 2": true,
-              "job": true,
-              "job 1": true,
-              "job 2": true,
-              "k8s_cluster_name 2": true,
-              "namespace 2": true,
-              "pod": true,
-              "pod 1": true,
-              "pod 2": true,
-              "service": true,
-              "service 1": true,
-              "service 2": true,
-              "status": true,
-              "status 1": true,
-              "status 2": true
+              "Time": true
             },
             "indexByName": {
-              "Value #Connected": 3,
-              "Value #Reconciled": 4,
-              "k8s_cluster_name 1": 0,
+              "k8s_cluster_name": 0,
+              "exported_namespace": 1,
               "name": 2,
-              "namespace 1": 1
+              "Value #Connected": 3,
+              "Value #Reconciled": 4
             },
             "renameByName": {
+              "k8s_cluster_name": "Cluster",
+              "exported_namespace": "namespace",
               "Value #Connected": "Connected",
-              "Value #Reconciled": "Reconciled",
-              "k8s_cluster_name 1": "Cluster",
-              "namespace 1": "namespace"
+              "Value #Reconciled": "Reconciled"
             }
           }
         }
