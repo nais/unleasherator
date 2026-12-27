@@ -1,7 +1,8 @@
 name: Fasit Deploy
 on:
   workflow_run:
-    workflows: ["Helm Chart", "Container Image"]
+    # One trigger gives one rollout per push. The wait job covers Helm Chart.
+    workflows: ["Container Image"]
     branches: [main]
     types:
       - completed
@@ -12,6 +13,7 @@ env:
 jobs:
   meta:
     name: Metadata
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -21,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
       - id: version
         run: echo "version=$(date +'%Y%m%d')-g$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
@@ -28,13 +31,20 @@ jobs:
 
         run: echo "name=${{ github.event.repository.name }}" >> ${GITHUB_OUTPUT}
   wait:
-    name: Wait for workflows
+    name: Wait for Helm Chart
     permissions:
       actions: read
+      checks: read
     runs-on: ubuntu-latest
     needs: meta
     steps:
-      - uses: ahmadnassri/action-workflow-run-wait@2aa3d9e1a12ecaaa9908e368eaf2123bb084323e
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          id=$(gh run list --workflow "Helm Chart" --event push --commit "$SHA" --limit 1 --json databaseId --jq '.[].databaseId')
+          gh run watch "$id" --exit-status
   deploy-crds:
     name: Deploy CRDs to Fasit
     runs-on: fasit-deploy
@@ -86,6 +96,8 @@ jobs:
     needs: [meta, deploy-controller]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
       - name: git tag and push
         run: |-
           git tag ${{ needs.meta.outputs.version }}
