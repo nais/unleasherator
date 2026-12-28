@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -1714,12 +1715,21 @@ func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releas
 		desiredImages[instance.ObjectMeta.Name] = targetImage
 	}
 
+	imageChanged := false
+
 	// Use RetryOnConflict for robust conflict handling
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		// Fetch fresh copy
 		fresh := &unleashv1.ReleaseChannel{}
 		if err := r.Get(ctx, client.ObjectKeyFromObject(releaseChannel), fresh); err != nil {
 			return err
+		}
+
+		// The images and the rollout gates were evaluated for the old spec.image.
+		// Assigning them now would leave a batch waiting for an image it never got.
+		if fresh.Spec.Image != releaseChannel.Spec.Image {
+			imageChanged = true
+			return nil
 		}
 
 		// Initialize maps if needed
@@ -1778,6 +1788,14 @@ func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releas
 
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to update ReleaseChannel status: %w", err)
+	}
+	if imageChanged {
+		// Callers requeue on conflict, which re-evaluates the rollout for the new image.
+		return ctrl.Result{}, apierrors.NewConflict(
+			unleashv1.GroupVersion.WithResource("releasechannels").GroupResource(),
+			releaseChannel.Name,
+			errors.New("spec.image changed while assigning images"),
+		)
 	}
 
 	log.Info("Updated ReleaseChannel InstanceImages map", "instanceCount", len(instances))
