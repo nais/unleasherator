@@ -9,20 +9,24 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
+	"go.opentelemetry.io/otel/trace/noop"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 
 	unleashv1 "github.com/nais/unleasherator/api/v1"
 )
 
 // getMetricValue extracts the gauge value for a specific label set from unleashStatus
 // by collecting from the registry. This avoids creating series when checking existence.
-func getMetricValue(name, status, version, releaseChannel string) (float64, bool) {
+func getMetricValue(namespace, name, status, version, releaseChannel string) (float64, bool) {
 	ch := make(chan prometheus.Metric, 1024)
 	unleashStatus.Collect(ch)
 	close(ch)
 
 	targetLabels := map[string]string{
+		"namespace":       namespace,
 		"name":            name,
 		"status":          status,
 		"version":         version,
@@ -182,6 +186,47 @@ var _ = Describe("MetricsInitializer", func() {
 		})
 	})
 
+	Context("When two namespaces have an Unleash with the same name", func() {
+		It("Should only replace or delete the series of the namespace that changed", func() {
+			testCounter++
+			name := fmt.Sprintf("same-name-%d-%d", time.Now().UnixNano(), testCounter)
+			connected := unleashv1.UnleashStatusConditionTypeConnected
+			newUnleash := func(namespace, version string) *unleashv1.Unleash {
+				return &unleashv1.Unleash{
+					ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+					Status:     unleashv1.UnleashStatus{Version: version},
+				}
+			}
+			DeferCleanup(func() {
+				unleashStatus.DeletePartialMatch(prometheus.Labels{"name": name})
+			})
+
+			setUnleashStatusMetric(newUnleash("ns-a", "5.0.0"), connected, 0)
+			setUnleashStatusMetric(newUnleash("ns-b", "5.0.0"), connected, 1)
+
+			By("Changing the version in ns-a")
+			setUnleashStatusMetric(newUnleash("ns-a", "6.0.0"), connected, 1)
+
+			_, found := getMetricValue("ns-a", name, connected, "5.0.0", "none")
+			Expect(found).To(BeFalse(), "stale version series in ns-a should be gone")
+			val, found := getMetricValue("ns-a", name, connected, "6.0.0", "none")
+			Expect(found).To(BeTrue())
+			Expect(val).To(Equal(1.0))
+			_, found = getMetricValue("ns-b", name, connected, "5.0.0", "none")
+			Expect(found).To(BeTrue(), "ns-b should be untouched by the change in ns-a")
+
+			By("Reconciling a deleted Unleash in ns-a")
+			reconciler := &UnleashReconciler{Client: k8sClient, Tracer: noop.NewTracerProvider().Tracer("test")}
+			_, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "ns-a", Name: name}})
+			Expect(err).NotTo(HaveOccurred())
+
+			_, found = getMetricValue("ns-a", name, connected, "6.0.0", "none")
+			Expect(found).To(BeFalse(), "deleted instance in ns-a should have no series")
+			_, found = getMetricValue("ns-b", name, connected, "5.0.0", "none")
+			Expect(found).To(BeTrue(), "ns-b should be untouched by the deletion in ns-a")
+		})
+	})
+
 	Context("When updating status with version changes", func() {
 		It("Should delete stale metrics when version changes to prevent alert matching", func() {
 			testCounter++
@@ -193,34 +238,34 @@ var _ = Describe("MetricsInitializer", func() {
 			statusType := unleashv1.UnleashStatusConditionTypeConnected
 
 			By("Setting up an initial metric with the old version")
-			unleashStatus.WithLabelValues(unleashName, statusType, oldVersion, releaseChannel).Set(0)
+			unleashStatus.WithLabelValues("stale-ns", unleashName, statusType, oldVersion, releaseChannel).Set(0)
 			DeferCleanup(func() {
 				// Clean up metrics after test
 				unleashStatus.DeletePartialMatch(prometheus.Labels{"name": unleashName})
 			})
 
 			By("Verifying the old version metric exists")
-			val, found := getMetricValue(unleashName, statusType, oldVersion, releaseChannel)
+			val, found := getMetricValue("stale-ns", unleashName, statusType, oldVersion, releaseChannel)
 			Expect(found).To(BeTrue(), "old version metric should exist")
 			Expect(val).To(Equal(0.0), "old version metric should be 0 (disconnected)")
 
 			By("Simulating updateStatus behavior: delete partial match then set new metric")
 			// This mirrors what updateStatus does - delete old metrics before setting new ones
-			unleashStatus.DeletePartialMatch(prometheus.Labels{"name": unleashName, "status": statusType})
-			unleashStatus.WithLabelValues(unleashName, statusType, newVersion, releaseChannel).Set(1)
+			unleashStatus.DeletePartialMatch(prometheus.Labels{"namespace": "stale-ns", "name": unleashName, "status": statusType})
+			unleashStatus.WithLabelValues("stale-ns", unleashName, statusType, newVersion, releaseChannel).Set(1)
 
 			By("Verifying the new version metric exists with correct value")
-			val, found = getMetricValue(unleashName, statusType, newVersion, releaseChannel)
+			val, found = getMetricValue("stale-ns", unleashName, statusType, newVersion, releaseChannel)
 			Expect(found).To(BeTrue(), "new version metric should exist")
 			Expect(val).To(Equal(1.0), "new version metric should be 1 (connected)")
 
 			By("Verifying the old version metric was deleted")
 			// DeleteLabelValues returns false if the series doesn't exist
-			deleted := unleashStatus.DeleteLabelValues(unleashName, statusType, oldVersion, releaseChannel)
+			deleted := unleashStatus.DeleteLabelValues("stale-ns", unleashName, statusType, oldVersion, releaseChannel)
 			Expect(deleted).To(BeFalse(), "old version metric series should no longer exist after DeletePartialMatch")
 
 			By("Ensuring the new version metric still exists with correct value")
-			newVal, found := getMetricValue(unleashName, statusType, newVersion, releaseChannel)
+			newVal, found := getMetricValue("stale-ns", unleashName, statusType, newVersion, releaseChannel)
 			Expect(found).To(BeTrue(), "new version metric should still exist")
 			Expect(newVal).To(Equal(1.0), "new version metric should be 1 (connected)")
 		})

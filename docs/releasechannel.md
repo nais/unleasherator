@@ -1139,12 +1139,12 @@ rate(unleasherator_releasechannel_rollout_duration_seconds_sum[5m])
 rate(unleasherator_releasechannel_rollout_duration_seconds_count[5m])
 
 # Failed rollouts
-sum(rate(unleasherator_releasechannel_rollouts_total{result="failed"}[1h])) by (namespace, name)
+sum(rate(unleasherator_releasechannel_rollouts_total{result="failed"}[1h])) by (exported_namespace, name)
 
 # Health check failure rate
-sum(rate(unleasherator_releasechannel_health_checks_total{result="failed"}[5m])) by (namespace, name)
+sum(rate(unleasherator_releasechannel_health_checks_total{result="failed"}[5m])) by (exported_namespace, name)
 /
-sum(rate(unleasherator_releasechannel_health_checks_total[5m])) by (namespace, name)
+sum(rate(unleasherator_releasechannel_health_checks_total[5m])) by (exported_namespace, name)
 
 # ReleaseChannels currently in progress (not idle/completed)
 unleasherator_releasechannel_status == 0.5
@@ -1164,13 +1164,13 @@ groups:
   # Alert when rollout has high failure rate
   - alert: ReleaseChannelHighFailureRate
     expr: |
-      sum(rate(unleasherator_releasechannel_rollouts_total{result="failed"}[1h])) by (namespace, name)
+      sum(rate(unleasherator_releasechannel_rollouts_total{result="failed"}[1h])) by (exported_namespace, name)
       /
-      sum(rate(unleasherator_releasechannel_rollouts_total[1h])) by (namespace, name)
+      sum(rate(unleasherator_releasechannel_rollouts_total[1h])) by (exported_namespace, name)
       > 0.1
     for: 5m
     annotations:
-      summary: "ReleaseChannel {{ $labels.namespace }}/{{ $labels.name }} has >10% rollout failure rate"
+      summary: "ReleaseChannel {{ $labels.exported_namespace }}/{{ $labels.name }} has >10% rollout failure rate"
       description: "{{ $value | humanizePercentage }} of rollouts failed in the last hour"
 
   # Alert when instances stuck out of sync
@@ -1180,7 +1180,7 @@ groups:
        unleasherator_releasechannel_instances_up_to_date) > 0
     for: 30m
     annotations:
-      summary: "ReleaseChannel {{ $labels.namespace }}/{{ $labels.name }} has instances out of sync for 30m"
+      summary: "ReleaseChannel {{ $labels.exported_namespace }}/{{ $labels.name }} has instances out of sync for 30m"
       description: "{{ $value }} instance(s) have not updated to target image"
 
   # Alert on slow rollouts
@@ -1191,7 +1191,7 @@ groups:
       ) > 300
     for: 10m
     annotations:
-      summary: "ReleaseChannel {{ $labels.namespace }}/{{ $labels.name }} rollouts are slow"
+      summary: "ReleaseChannel {{ $labels.exported_namespace }}/{{ $labels.name }} rollouts are slow"
       description: "95th percentile rollout duration is {{ $value | humanizeDuration }}"
 
   # Alert when ReleaseChannel is stuck in a phase
@@ -1199,17 +1199,17 @@ groups:
     expr: unleasherator_releasechannel_status == 0.5
     for: 1h
     annotations:
-      summary: "ReleaseChannel {{ $labels.namespace }}/{{ $labels.name }} stuck in progress"
+      summary: "ReleaseChannel {{ $labels.exported_namespace }}/{{ $labels.name }} stuck in progress"
       description: "ReleaseChannel has been in a non-final state for over 1 hour"
 
   # Alert on health check failures
   - alert: ReleaseChannelHealthChecksFailing
     expr: |
-      sum(rate(unleasherator_releasechannel_health_checks_total{result="failed"}[15m])) by (namespace, name)
+      sum(rate(unleasherator_releasechannel_health_checks_total{result="failed"}[15m])) by (exported_namespace, name)
       > 0
     for: 5m
     annotations:
-      summary: "ReleaseChannel {{ $labels.namespace }}/{{ $labels.name }} health checks failing"
+      summary: "ReleaseChannel {{ $labels.exported_namespace }}/{{ $labels.name }} health checks failing"
       description: "Health checks have failed during deployment"
 ```
 
