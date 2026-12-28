@@ -519,15 +519,18 @@ var _ = Describe("RemoteUnleash Controller", func() {
 			_, replacementRU := remoteUnleashResource(name, namespaces[0], legitimateURL, replacementSecret)
 			replacementRU.Spec.AdminSecret.Namespace = replacementSecret.Namespace
 
-			err = handler(
-				ctx,
-				[]*unleashv1.RemoteUnleash{replacementRU},
-				[]*corev1.Secret{replacementSecret},
-				clusters,
-				pb.Status_Provisioned,
-				time.Now(),
-			)
-			Expect(err).ToNot(HaveOccurred())
+			// The controller may update the RemoteUnleash concurrently; in
+			// production a conflict nacks the message and it is redelivered.
+			Eventually(func() error {
+				return handler(
+					ctx,
+					[]*unleashv1.RemoteUnleash{replacementRU},
+					[]*corev1.Secret{replacementSecret},
+					clusters,
+					pb.Status_Provisioned,
+					time.Now(),
+				)
+			}, timeout, interval).Should(Succeed())
 
 			Eventually(func() error {
 				return k8sClient.Get(ctx, client.ObjectKeyFromObject(secret), &corev1.Secret{})
@@ -574,15 +577,16 @@ var _ = Describe("RemoteUnleash Controller", func() {
 			Expect(k8sClient.Create(ctx, otherTenantSecret)).Should(Succeed())
 			DeferCleanup(func() { _ = k8sClient.Delete(ctx, otherTenantSecret) })
 
-			err = handler(
-				ctx,
-				[]*unleashv1.RemoteUnleash{replacementRU},
-				[]*corev1.Secret{replacementSecret},
-				clusters,
-				pb.Status_Provisioned,
-				time.Now(),
-			)
-			Expect(err).ToNot(HaveOccurred())
+			Eventually(func() error {
+				return handler(
+					ctx,
+					[]*unleashv1.RemoteUnleash{replacementRU},
+					[]*corev1.Secret{replacementSecret},
+					clusters,
+					pb.Status_Provisioned,
+					time.Now(),
+				)
+			}, timeout, interval).Should(Succeed())
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(orphanedLegacySecret), &corev1.Secret{})).ShouldNot(Succeed())
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(orphanedOperatorSecret), &corev1.Secret{})).ShouldNot(Succeed())
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(otherTenantSecret), &corev1.Secret{})).Should(Succeed())
