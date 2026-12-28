@@ -620,6 +620,62 @@ func TestDeployToInstancesPersistsActiveBatch(t *testing.T) {
 	assert.Equal(t, "test:v2", updated.Status.InstanceImages[instance.Name])
 }
 
+func TestDeployToInstancesAbortsWhenImageChangesDuringRetry(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, unleashv1.AddToScheme(scheme))
+
+	releaseChannel := &unleashv1.ReleaseChannel{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-rc", Namespace: "default"},
+		Spec:       unleashv1.ReleaseChannelSpec{Image: "test:v1"},
+		Status:     unleashv1.ReleaseChannelStatus{Phase: unleashv1.ReleaseChannelPhaseRolling},
+	}
+	instance := unleashv1.Unleash{
+		ObjectMeta: metav1.ObjectMeta{Name: "instance-1", Namespace: "default"},
+		Spec: unleashv1.UnleashSpec{
+			ReleaseChannel: unleashv1.UnleashReleaseChannelConfig{Name: releaseChannel.Name},
+		},
+	}
+
+	raced := false
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(releaseChannel).
+		WithStatusSubresource(releaseChannel).
+		WithInterceptorFuncs(interceptor.Funcs{
+			SubResourceUpdate: func(ctx context.Context, c client.Client, subResource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+				if !raced {
+					raced = true
+					current := &unleashv1.ReleaseChannel{}
+					if err := c.Get(ctx, client.ObjectKeyFromObject(obj), current); err != nil {
+						return err
+					}
+					current.Spec.Image = "test:v2"
+					if err := c.Update(ctx, current); err != nil {
+						return err
+					}
+				}
+				// obj is now stale, so the first attempt gets a real conflict.
+				return c.SubResource(subResource).Update(ctx, obj, opts...)
+			},
+		}).
+		Build()
+	reconciler := &ReleaseChannelReconciler{
+		Client:   fakeClient,
+		Scheme:   scheme,
+		Recorder: record.NewFakeRecorder(10),
+	}
+
+	_, err := reconciler.deployToInstances(context.Background(), releaseChannel, []unleashv1.Unleash{instance}, ctrl.Log.WithName("test"))
+	require.True(t, raced, "the interceptor must have fired, otherwise the race was never exercised")
+	assert.True(t, apierrors.IsConflict(err), "callers requeue only on conflict, got: %v", err)
+
+	updated := &unleashv1.ReleaseChannel{}
+	require.NoError(t, fakeClient.Get(context.Background(), releaseChannel.NamespacedName(), updated))
+	assert.Equal(t, "test:v2", string(updated.Spec.Image))
+	assert.Nil(t, updated.Status.ActiveBatch)
+	assert.Empty(t, updated.Status.InstanceImages)
+}
+
 func TestRecoverActiveBatchFromExistingImageAssignments(t *testing.T) {
 	startTime := metav1.NewTime(time.Now().Add(-time.Minute))
 	releaseChannel := &unleashv1.ReleaseChannel{
