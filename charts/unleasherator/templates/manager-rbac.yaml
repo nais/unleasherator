@@ -37,12 +37,6 @@ rules:
   - update
   - watch
 - apiGroups:
-  - ""
-  resources:
-  - services/finalizers
-  verbs:
-  - update
-- apiGroups:
   - apps
   resources:
   - deployments
@@ -79,22 +73,6 @@ rules:
   - patch
   - update
   - watch
-- apiGroups:
-  - networking.k8s.io
-  resources:
-  - ingresses/finalizers
-  - networkpolicies/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - networking.k8s.io
-  resources:
-  - ingresses/status
-  - networkpolicies/status
-  verbs:
-  - get
-  - patch
-  - update
 - apiGroups:
   - unleash.nais.io
   resources:
