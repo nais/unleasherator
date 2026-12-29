@@ -564,6 +564,13 @@ func (r *ReleaseChannelReconciler) executeIdlePhase(ctx context.Context, release
 	// When starting a new rollout, we need to capture what image instances should rollback to
 	// If PreviousImage is not set and we have instances that need updating, it means this is
 	// a new rollout and we should use the currently deployed image as the previous image
+	//
+	// A mixed fleet yields no new baseline. The old one is kept only while an instance
+	// still runs it, as in a restarted rollout; otherwise a rollback would send the
+	// fleet to a version left over from an earlier rollout.
+	if currentDeployedImage == "" && !anyInstanceOnImage(releaseChannel, targetInstances, releaseChannel.Status.PreviousImage) {
+		releaseChannel.Status.PreviousImage = ""
+	}
 	if releaseChannel.Status.PreviousImage == "" && currentDeployedImage != "" {
 		releaseChannel.Status.PreviousImage = currentDeployedImage
 		log.Info("Setting previous image for rollback", "previousImage", releaseChannel.Status.PreviousImage, "targetImage", string(targetImage))
@@ -1023,7 +1030,7 @@ func (r *ReleaseChannelReconciler) executeCanaryPhase(ctx context.Context, relea
 
 	log.Info("Processing canary instances", "count", len(canaryInstances))
 
-	// Deploy to ALL instances - canaries get new image, others stay on previous
+	// Deploy to ALL instances - canaries get new image, others keep the image they run
 	// The getExpectedImageForInstance function determines correct image per instance
 	result, err := r.deployToInstances(ctx, releaseChannel, checkedImage, targetInstances, log)
 	if err != nil {
@@ -1863,7 +1870,7 @@ func (r *ReleaseChannelReconciler) terminalInstanceFailure(ctx context.Context, 
 }
 
 // getExpectedImageForInstance determines correct image based on rollout phase.
-// During canary: only canary instances get new image. During rollback: all get previous image.
+// During canary: only canary instances get new image, others keep theirs. During rollback: all get previous image.
 func (r *ReleaseChannelReconciler) getExpectedImageForInstance(ctx context.Context, instance *unleashv1.Unleash, targetImage string) string {
 	// During a rollout, we need to check which image this instance should have based on the phase
 	// This should match the logic in the Unleash controller's getImageForInstance function
@@ -1895,6 +1902,15 @@ func (r *ReleaseChannelReconciler) getExpectedImageForInstance(ctx context.Conte
 	}
 
 	previousImage := string(releaseChannel.Status.PreviousImage)
+	isCanary := releaseChannel.Spec.Strategy.Canary.Enabled && r.matchesLabelSelector(*instance, releaseChannel.Spec.Strategy.Canary.LabelSelector)
+
+	// Instances can run different images, so PreviousImage is only a fallback for
+	// an instance with no known image of its own.
+	if releaseChannel.Status.Phase == unleashv1.ReleaseChannelPhaseCanary && !isCanary {
+		if image := instanceImage(releaseChannel, instance); image != "" {
+			return image
+		}
+	}
 
 	// No rollout in progress, all instances get the target image
 	if previousImage == "" {
@@ -1902,8 +1918,6 @@ func (r *ReleaseChannelReconciler) getExpectedImageForInstance(ctx context.Conte
 	}
 
 	// A rollout is in progress (PreviousImage is set)
-	isCanary := releaseChannel.Spec.Strategy.Canary.Enabled && r.matchesLabelSelector(*instance, releaseChannel.Spec.Strategy.Canary.LabelSelector)
-
 	switch releaseChannel.Status.Phase {
 	case unleashv1.ReleaseChannelPhaseCanary:
 		if isCanary {

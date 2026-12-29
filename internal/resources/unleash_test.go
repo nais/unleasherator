@@ -570,6 +570,33 @@ func TestResolveReleaseChannelImage(t *testing.T) {
 	})
 }
 
+func TestResolveReleaseChannelImageDuringCanaryPrefersOwnImage(t *testing.T) {
+	testScheme := runtime.NewScheme()
+	assert.NoError(t, unleashv1.AddToScheme(testScheme))
+
+	releaseChannel := &unleashv1.ReleaseChannel{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-channel", Namespace: "test-namespace"},
+		Spec:       unleashv1.ReleaseChannelSpec{Image: "test:v3"},
+		Status: unleashv1.ReleaseChannelStatus{
+			Phase:         unleashv1.ReleaseChannelPhaseCanary,
+			PreviousImage: "test:v1",
+		},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(testScheme).WithObjects(releaseChannel).Build()
+
+	for resolvedImage, expected := range map[string]string{"test:v2": "test:v2", "": "test:v1"} {
+		image, _, err := ResolveReleaseChannelImage(context.Background(), k8sClient, &unleashv1.Unleash{
+			ObjectMeta: metav1.ObjectMeta{Name: "untracked-instance", Namespace: "test-namespace"},
+			Spec: unleashv1.UnleashSpec{
+				ReleaseChannel: unleashv1.UnleashReleaseChannelConfig{Name: releaseChannel.Name},
+			},
+			Status: unleashv1.UnleashStatus{ResolvedReleaseChannelImage: resolvedImage},
+		})
+		assert.NoError(t, err)
+		assert.Equal(t, expected, image, "resolved image %q", resolvedImage)
+	}
+}
+
 func TestResolveReleaseChannelImageHoldsUntrackedInstances(t *testing.T) {
 	testScheme := runtime.NewScheme()
 	assert.NoError(t, unleashv1.AddToScheme(testScheme))

@@ -106,6 +106,24 @@ func deployedImages(instances []unleashv1.Unleash) []string {
 	return images
 }
 
+// instanceImage returns the image an instance runs, or the one it was last
+// assigned when its own status has been lost.
+func instanceImage(releaseChannel *unleashv1.ReleaseChannel, instance *unleashv1.Unleash) string {
+	if image := instance.Status.ResolvedReleaseChannelImage; image != "" {
+		return image
+	}
+	return releaseChannel.Status.InstanceImages[instance.Name]
+}
+
+func anyInstanceOnImage(releaseChannel *unleashv1.ReleaseChannel, instances []unleashv1.Unleash, image string) bool {
+	for i := range instances {
+		if instanceImage(releaseChannel, &instances[i]) == image {
+			return true
+		}
+	}
+	return false
+}
+
 // rollbackBaseline returns the one image the whole fleet runs, which is the only
 // image a rollback can defensibly send instances back to.
 //
