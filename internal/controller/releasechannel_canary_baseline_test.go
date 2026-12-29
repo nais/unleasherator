@@ -238,3 +238,17 @@ func TestHeldInstanceDoesNotStallCanaryAndGetsTargetInRolling(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, newerImage, reload().Status.InstanceImages["new"])
 }
+
+func TestNewCanaryInstanceGetsTargetDuringCanary(t *testing.T) {
+	reconciler, reload := canaryFixture(t,
+		unleashv1.ReleaseChannelStatus{Phase: unleashv1.ReleaseChannelPhaseCanary},
+		instanceRunning("a", deployedImage),
+		instanceRunning("b", canaryRunsImage),
+		canaryRunning("c", ""),
+	)
+
+	_, err := reconciler.executeCanaryPhase(context.Background(), reload(), ctrl.Log.WithName("test"))
+	require.NoError(t, err)
+
+	assert.Equal(t, newerImage, reload().Status.InstanceImages["c"])
+}
