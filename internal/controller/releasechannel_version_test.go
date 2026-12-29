@@ -9,6 +9,7 @@ import (
 	unleashv1 "github.com/nais/unleasherator/api/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -16,6 +17,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const (
@@ -497,7 +499,7 @@ func TestDeployToInstancesStampsLastDeployTime(t *testing.T) {
 		Recorder: record.NewFakeRecorder(20),
 	}
 
-	_, err := reconciler.deployToInstances(context.Background(), releaseChannel,
+	_, err := reconciler.deployToInstances(context.Background(), releaseChannel, releaseChannel.Spec.Image,
 		[]unleashv1.Unleash{instance}, ctrl.Log.WithName("test"))
 	require.NoError(t, err)
 
@@ -509,6 +511,99 @@ func TestDeployToInstancesStampsLastDeployTime(t *testing.T) {
 	assert.WithinDuration(t, time.Now(), updated.Status.LastDeployTime.Time, time.Minute)
 	assert.Equal(t, updated.Status.LastDeployTime, settleReference(updated),
 		"the settle delay must run from this batch, not from the rollout start")
+}
+
+// The downgrade check runs once per reconcile, but every status write after it
+// refreshes the ReleaseChannel. A spec.image edit picked up that way has not been
+// checked, so it must not reach any instance.
+func TestDowngradeIsNotAssignedWhenImageChangesAfterCheck(t *testing.T) {
+	tests := []struct {
+		name          string
+		phase         unleashv1.ReleaseChannelPhase
+		previousImage string
+		breakGlass    bool
+	}{
+		// Without a previous image, the racing write is the rollback baseline.
+		{name: "rolling, baseline write", phase: unleashv1.ReleaseChannelPhaseRolling},
+		{name: "rolling, instance count write", phase: unleashv1.ReleaseChannelPhaseRolling, previousImage: deployedImage},
+		{name: "rolling, break glass", phase: unleashv1.ReleaseChannelPhaseRolling, breakGlass: true},
+		{name: "canary, baseline write", phase: unleashv1.ReleaseChannelPhaseCanary},
+		{name: "canary, break glass", phase: unleashv1.ReleaseChannelPhaseCanary, breakGlass: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			require.NoError(t, unleashv1.AddToScheme(scheme))
+
+			instance := instanceRunning("instance-a", deployedImage)
+			instance.Labels = map[string]string{"canary": "true"}
+			releaseChannel := &unleashv1.ReleaseChannel{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-rc", Namespace: "default"},
+				Spec: unleashv1.ReleaseChannelSpec{
+					Image: unleashv1.UnleashImage(newerImage),
+					Strategy: unleashv1.ReleaseChannelStrategy{
+						MaxParallel: 1,
+						Canary: unleashv1.ReleaseChannelCanary{
+							Enabled:       tt.phase == unleashv1.ReleaseChannelPhaseCanary,
+							LabelSelector: metav1.LabelSelector{MatchLabels: instance.Labels},
+						},
+					},
+				},
+				Status: unleashv1.ReleaseChannelStatus{
+					Phase:          tt.phase,
+					PreviousImage:  tt.previousImage,
+					InstanceImages: map[string]string{instance.Name: deployedImage},
+				},
+			}
+			raced := false
+			fakeClient := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(releaseChannel, &instance).
+				WithStatusSubresource(releaseChannel).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourceUpdate: func(ctx context.Context, c client.Client, subResource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+						if !raced {
+							raced = true
+							current := &unleashv1.ReleaseChannel{}
+							if err := c.Get(ctx, client.ObjectKeyFromObject(obj), current); err != nil {
+								return err
+							}
+							current.Spec.Image = unleashv1.UnleashImage(olderImage)
+							if tt.breakGlass {
+								current.Spec.BreakGlassImage = current.Spec.Image
+							}
+							if err := c.Update(ctx, current); err != nil {
+								return err
+							}
+						}
+						// obj is now stale, so the first attempt gets a real conflict.
+						return c.SubResource(subResource).Update(ctx, obj, opts...)
+					},
+				}).
+				Build()
+			reconciler := &ReleaseChannelReconciler{
+				Client:   fakeClient,
+				Scheme:   scheme,
+				Recorder: record.NewFakeRecorder(20),
+			}
+
+			execute := reconciler.executeRollingPhase
+			if tt.phase == unleashv1.ReleaseChannelPhaseCanary {
+				execute = reconciler.executeCanaryPhase
+			}
+			_, err := execute(context.Background(), releaseChannel, ctrl.Log.WithName("test"))
+
+			require.True(t, raced, "the interceptor must have fired, otherwise the race was never exercised")
+			require.Equal(t, olderImage, string(releaseChannel.Spec.Image), "the phase must have picked up the edit before assigning")
+			assert.True(t, apierrors.IsConflict(err), "the rollout requeues only on conflict, got: %v", err)
+
+			updated := &unleashv1.ReleaseChannel{}
+			require.NoError(t, fakeClient.Get(context.Background(), releaseChannel.NamespacedName(), updated))
+			assert.Equal(t, deployedImage, updated.Status.InstanceImages[instance.Name])
+			assert.Nil(t, updated.Status.ActiveBatch)
+		})
+	}
 }
 
 // runPhaseWithDowngrade drives one phase of a channel whose fleet is on
