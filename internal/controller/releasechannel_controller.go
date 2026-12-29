@@ -564,6 +564,13 @@ func (r *ReleaseChannelReconciler) executeIdlePhase(ctx context.Context, release
 	// When starting a new rollout, we need to capture what image instances should rollback to
 	// If PreviousImage is not set and we have instances that need updating, it means this is
 	// a new rollout and we should use the currently deployed image as the previous image
+	//
+	// The old baseline is kept only while an instance still runs it, as in a restarted
+	// rollout; otherwise a rollback would send the fleet to a version left over from
+	// an earlier rollout.
+	if !anyInstanceOnImage(releaseChannel, targetInstances, releaseChannel.Status.PreviousImage) {
+		releaseChannel.Status.PreviousImage = ""
+	}
 	if releaseChannel.Status.PreviousImage == "" && currentDeployedImage != "" {
 		releaseChannel.Status.PreviousImage = currentDeployedImage
 		log.Info("Setting previous image for rollback", "previousImage", releaseChannel.Status.PreviousImage, "targetImage", string(targetImage))
@@ -1009,7 +1016,7 @@ func (r *ReleaseChannelReconciler) executeCanaryPhase(ctx context.Context, relea
 			"instances", len(targetInstances))
 		r.Recorder.Event(releaseChannel, "Warning", "BreakGlassRollout",
 			fmt.Sprintf("Assigning %s to all %d instances without progressive rollout gates", releaseChannel.Spec.Image, len(targetInstances)))
-		return r.deployToInstances(ctx, releaseChannel, checkedImage, targetInstances, log)
+		return r.deployToInstances(ctx, releaseChannel, checkedImage, unleashv1.ReleaseChannelPhaseCanary, targetInstances, log)
 	}
 
 	// Identify canary instances
@@ -1023,9 +1030,10 @@ func (r *ReleaseChannelReconciler) executeCanaryPhase(ctx context.Context, relea
 
 	log.Info("Processing canary instances", "count", len(canaryInstances))
 
-	// Deploy to ALL instances - canaries get new image, others stay on previous
+	// Deploy to ALL instances - canaries get new image, others keep the image they run
 	// The getExpectedImageForInstance function determines correct image per instance
-	result, err := r.deployToInstances(ctx, releaseChannel, checkedImage, targetInstances, log)
+	assignable := r.canaryAssignableInstances(releaseChannel, targetInstances)
+	result, err := r.deployToInstances(ctx, releaseChannel, checkedImage, unleashv1.ReleaseChannelPhaseCanary, assignable, log)
 	if err != nil {
 		if apierrors.IsConflict(err) {
 			return ctrl.Result{}, err
@@ -1100,6 +1108,29 @@ func (r *ReleaseChannelReconciler) executeCanaryPhase(ctx context.Context, relea
 	return r.updateReleaseChannelStatus(ctx, releaseChannel)
 }
 
+// canaryAssignableInstances leaves out new non-canary instances that have neither an
+// image nor a baseline to fall back to. The target is not validated yet, so they wait
+// for Rolling. On a first deploy nothing runs, and every instance gets the target.
+func (r *ReleaseChannelReconciler) canaryAssignableInstances(releaseChannel *unleashv1.ReleaseChannel, instances []unleashv1.Unleash) []unleashv1.Unleash {
+	if releaseChannel.Status.PreviousImage != "" {
+		return instances
+	}
+
+	var assignable []unleashv1.Unleash
+	anyRunning := false
+	for i := range instances {
+		running := instanceImage(releaseChannel, &instances[i]) != ""
+		anyRunning = anyRunning || running
+		if running || r.matchesLabelSelector(instances[i], releaseChannel.Spec.Strategy.Canary.LabelSelector) {
+			assignable = append(assignable, instances[i])
+		}
+	}
+	if !anyRunning {
+		return instances
+	}
+	return assignable
+}
+
 func (r *ReleaseChannelReconciler) executeRollingPhase(ctx context.Context, releaseChannel *unleashv1.ReleaseChannel, log logr.Logger) (ctrl.Result, error) {
 	log.Info("Executing rolling phase")
 
@@ -1155,7 +1186,7 @@ func (r *ReleaseChannelReconciler) executeRollingPhase(ctx context.Context, rele
 			"instances", len(targetInstances))
 		r.Recorder.Event(releaseChannel, "Warning", "BreakGlassRollout",
 			fmt.Sprintf("Assigning %s to all %d instances without rollout gates", releaseChannel.Spec.Image, len(targetInstances)))
-		return r.deployToInstances(ctx, releaseChannel, checkedImage, targetInstances, log)
+		return r.deployToInstances(ctx, releaseChannel, checkedImage, unleashv1.ReleaseChannelPhaseRolling, targetInstances, log)
 	}
 
 	if releaseChannel.Status.ActiveBatch == nil {
@@ -1294,7 +1325,7 @@ func (r *ReleaseChannelReconciler) executeRollingPhase(ctx context.Context, rele
 	// Assigning the image and persisting ActiveBatch must happen together. Even
 	// if InstanceImages already contains the target, this may be an operator
 	// upgrade recovering a batch whose persisted state predates ActiveBatch.
-	result, err := r.deployToInstances(ctx, releaseChannel, checkedImage, batch, log)
+	result, err := r.deployToInstances(ctx, releaseChannel, checkedImage, unleashv1.ReleaseChannelPhaseRolling, batch, log)
 	if err != nil {
 		if apierrors.IsConflict(err) {
 			return ctrl.Result{}, err
@@ -1509,6 +1540,12 @@ func (r *ReleaseChannelReconciler) ensurePreviousImageTracked(
 		return false, nil
 	}
 
+	// Instances with a pending rollback still report the failed image, which must
+	// not replace the baseline they are on their way back to.
+	if previous := releaseChannel.Status.PreviousImage; previous != "" && anyInstanceOnImage(releaseChannel, targetInstances, previous) {
+		return false, nil
+	}
+
 	// Only an image the whole fleet agrees on is a usable rollback baseline.
 	// Taking the first resolved image out of an unordered List picked a baseline
 	// by List order whenever instances disagreed, which could send every instance
@@ -1712,7 +1749,7 @@ func recoverActiveBatch(instances []unleashv1.Unleash, releaseChannel *unleashv1
 
 // deployToInstances updates InstanceImages map - Unleash controllers pull from this (unidirectional).
 // checkedImage is the spec.image that passed the downgrade check; any other spec.image returns a conflict.
-func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releaseChannel *unleashv1.ReleaseChannel, checkedImage unleashv1.UnleashImage, instances []unleashv1.Unleash, log logr.Logger) (ctrl.Result, error) {
+func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releaseChannel *unleashv1.ReleaseChannel, checkedImage unleashv1.UnleashImage, checkedPhase unleashv1.ReleaseChannelPhase, instances []unleashv1.Unleash, log logr.Logger) (ctrl.Result, error) {
 	log.Info("Coordinating deployment by updating InstanceImages map", "instances", len(instances), "phase", releaseChannel.Status.Phase)
 
 	// Build the desired instance images map from instances
@@ -1722,7 +1759,7 @@ func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releas
 		desiredImages[instance.ObjectMeta.Name] = targetImage
 	}
 
-	imageChanged := false
+	rolloutChanged := false
 
 	// Use RetryOnConflict for robust conflict handling
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -1732,10 +1769,10 @@ func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releas
 			return err
 		}
 
-		// The images and the rollout gates were evaluated for the old spec.image.
+		// The images and the rollout gates were evaluated for the old spec.image and phase.
 		// Assigning them now would leave a batch waiting for an image it never got.
-		if fresh.Spec.Image != checkedImage {
-			imageChanged = true
+		if fresh.Spec.Image != checkedImage || fresh.Status.Phase != checkedPhase {
+			rolloutChanged = true
 			return nil
 		}
 
@@ -1796,12 +1833,12 @@ func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releas
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to update ReleaseChannel status: %w", err)
 	}
-	if imageChanged {
-		// Callers requeue on conflict, which re-evaluates the rollout for the new image.
+	if rolloutChanged {
+		// Callers requeue on conflict, which re-evaluates the rollout.
 		return ctrl.Result{}, apierrors.NewConflict(
 			unleashv1.GroupVersion.WithResource("releasechannels").GroupResource(),
 			releaseChannel.Name,
-			errors.New("spec.image changed while assigning images"),
+			errors.New("spec.image or the rollout phase changed while assigning images"),
 		)
 	}
 
@@ -1863,10 +1900,10 @@ func (r *ReleaseChannelReconciler) terminalInstanceFailure(ctx context.Context, 
 }
 
 // getExpectedImageForInstance determines correct image based on rollout phase.
-// During canary: only canary instances get new image. During rollback: all get previous image.
+// During canary: only canary instances get new image, others keep theirs. During rollback: all get previous image.
 func (r *ReleaseChannelReconciler) getExpectedImageForInstance(ctx context.Context, instance *unleashv1.Unleash, targetImage string) string {
 	// During a rollout, we need to check which image this instance should have based on the phase
-	// This should match the logic in the Unleash controller's getImageForInstance function
+	// The result is written to InstanceImages, which ResolveReleaseChannelImage reads first.
 
 	// Get the ReleaseChannel to check the current phase and previous image
 	releaseChannelName := instance.Spec.ReleaseChannel.Name
@@ -1895,6 +1932,15 @@ func (r *ReleaseChannelReconciler) getExpectedImageForInstance(ctx context.Conte
 	}
 
 	previousImage := string(releaseChannel.Status.PreviousImage)
+	isCanary := releaseChannel.Spec.Strategy.Canary.Enabled && r.matchesLabelSelector(*instance, releaseChannel.Spec.Strategy.Canary.LabelSelector)
+
+	// Instances can run different images, so PreviousImage is only a fallback for
+	// an instance with no known image of its own.
+	if releaseChannel.Status.Phase == unleashv1.ReleaseChannelPhaseCanary && !isCanary {
+		if image := instanceImage(releaseChannel, instance); image != "" {
+			return image
+		}
+	}
 
 	// No rollout in progress, all instances get the target image
 	if previousImage == "" {
@@ -1902,8 +1948,6 @@ func (r *ReleaseChannelReconciler) getExpectedImageForInstance(ctx context.Conte
 	}
 
 	// A rollout is in progress (PreviousImage is set)
-	isCanary := releaseChannel.Spec.Strategy.Canary.Enabled && r.matchesLabelSelector(*instance, releaseChannel.Spec.Strategy.Canary.LabelSelector)
-
 	switch releaseChannel.Status.Phase {
 	case unleashv1.ReleaseChannelPhaseCanary:
 		if isCanary {

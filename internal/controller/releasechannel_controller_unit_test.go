@@ -609,7 +609,7 @@ func TestDeployToInstancesPersistsActiveBatch(t *testing.T) {
 		Recorder: record.NewFakeRecorder(10),
 	}
 
-	_, err := reconciler.deployToInstances(context.Background(), releaseChannel, releaseChannel.Spec.Image, []unleashv1.Unleash{instance}, ctrl.Log.WithName("test"))
+	_, err := reconciler.deployToInstances(context.Background(), releaseChannel, releaseChannel.Spec.Image, releaseChannel.Status.Phase, []unleashv1.Unleash{instance}, ctrl.Log.WithName("test"))
 	require.NoError(t, err)
 
 	updated := &unleashv1.ReleaseChannel{}
@@ -665,7 +665,7 @@ func TestDeployToInstancesAbortsWhenImageChangesDuringRetry(t *testing.T) {
 		Recorder: record.NewFakeRecorder(10),
 	}
 
-	_, err := reconciler.deployToInstances(context.Background(), releaseChannel, releaseChannel.Spec.Image, []unleashv1.Unleash{instance}, ctrl.Log.WithName("test"))
+	_, err := reconciler.deployToInstances(context.Background(), releaseChannel, releaseChannel.Spec.Image, releaseChannel.Status.Phase, []unleashv1.Unleash{instance}, ctrl.Log.WithName("test"))
 	require.True(t, raced, "the interceptor must have fired, otherwise the race was never exercised")
 	assert.True(t, apierrors.IsConflict(err), "callers requeue only on conflict, got: %v", err)
 

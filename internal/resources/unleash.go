@@ -563,10 +563,13 @@ func ResolveReleaseChannelImage(ctx context.Context, k8sClient client.Client, un
 
 		// Phase-aware fallback logic to prevent race conditions during canary deployment
 		// During canary phase, production instances should NOT get the target image until
-		// canary validation completes. Use PreviousImage as safe fallback.
+		// canary validation completes. An instance keeps the image it already runs;
+		// PreviousImage is the fallback for one that has none, since instances can
+		// run different images.
 		if releaseChannel.Status.Phase == unleashv1.ReleaseChannelPhaseCanary {
-			// During canary, if this instance is not in the map yet, use previous image
-			// This prevents production instances from skipping canary protection
+			if unleash.Status.ResolvedReleaseChannelImage != "" {
+				return unleash.Status.ResolvedReleaseChannelImage, false, nil
+			}
 			if releaseChannel.Status.PreviousImage != "" {
 				return releaseChannel.Status.PreviousImage, false, nil
 			}
