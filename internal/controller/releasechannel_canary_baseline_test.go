@@ -95,7 +95,8 @@ func TestCanaryPhaseKeepsNonCanaryImage(t *testing.T) {
 		{name: "former canary already on the target", previousImage: deployedImage, assigned: map[string]string{"a": newerImage}, running: newerImage, expected: newerImage},
 		{name: "instance status lost", previousImage: olderImage, assigned: map[string]string{"a": deployedImage}, expected: deployedImage},
 		{name: "new instance with a baseline", previousImage: deployedImage, expected: deployedImage},
-		{name: "new instance without a baseline", expected: newerImage},
+		{name: "new instance without a baseline waits for rolling", expected: ""},
+		{name: "pending rollback assignment", previousImage: olderImage, assigned: map[string]string{"a": olderImage}, running: canaryRunsImage, expected: olderImage},
 	}
 
 	for _, tt := range tests {
@@ -155,6 +156,12 @@ func TestIdlePhaseClearsOnlyStaleBaseline(t *testing.T) {
 			expected:  olderImage,
 		},
 		{
+			name:      "new instance joins a fleet that finished the rollout",
+			assigned:  map[string]string{"a": newerImage, "c": newerImage},
+			instances: []unleashv1.Unleash{instanceRunning("a", newerImage), canaryRunning("c", newerImage), instanceRunning("new", "")},
+			expected:  newerImage,
+		},
+		{
 			name:      "uniform fleet replaces it",
 			instances: []unleashv1.Unleash{instanceRunning("a", deployedImage), canaryRunning("c", deployedImage)},
 			expected:  deployedImage,
@@ -179,4 +186,55 @@ func TestIdlePhaseClearsOnlyStaleBaseline(t *testing.T) {
 			assert.Equal(t, tt.expected, reload().Status.PreviousImage)
 		})
 	}
+}
+
+func TestIdlePhaseKeepsBaselineWhenRestartedRolloutIsOnTarget(t *testing.T) {
+	reconciler, reload := canaryFixture(t,
+		unleashv1.ReleaseChannelStatus{Phase: unleashv1.ReleaseChannelPhaseIdle, PreviousImage: olderImage, RetryCount: 1},
+		instanceRunning("a", newerImage),
+		canaryRunning("c", newerImage),
+	)
+
+	_, err := reconciler.executeIdlePhase(context.Background(), reload(), ctrl.Log.WithName("test"))
+	require.NoError(t, err)
+
+	assert.Equal(t, olderImage, reload().Status.PreviousImage)
+}
+
+func TestCanaryFirstDeployAssignsEveryInstance(t *testing.T) {
+	reconciler, reload := canaryFixture(t,
+		unleashv1.ReleaseChannelStatus{Phase: unleashv1.ReleaseChannelPhaseCanary},
+		instanceRunning("a", ""),
+		canaryRunning("c", ""),
+	)
+
+	_, err := reconciler.executeCanaryPhase(context.Background(), reload(), ctrl.Log.WithName("test"))
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]string{"a": newerImage, "c": newerImage}, reload().Status.InstanceImages)
+}
+
+func TestHeldInstanceDoesNotStallCanaryAndGetsTargetInRolling(t *testing.T) {
+	ready := func(instance unleashv1.Unleash) unleashv1.Unleash {
+		for _, conditionType := range []string{unleashv1.UnleashStatusConditionTypeReconciled, unleashv1.UnleashStatusConditionTypeConnected} {
+			instance.Status.Conditions = append(instance.Status.Conditions, metav1.Condition{Type: conditionType, Status: metav1.ConditionTrue})
+		}
+		return instance
+	}
+	reconciler, reload := canaryFixture(t,
+		unleashv1.ReleaseChannelStatus{Phase: unleashv1.ReleaseChannelPhaseCanary},
+		ready(instanceRunning("b", newerImage)),
+		ready(canaryRunning("c", newerImage)),
+		instanceRunning("new", ""),
+	)
+	log := ctrl.Log.WithName("test")
+
+	_, err := reconciler.executeCanaryPhase(context.Background(), reload(), log)
+	require.NoError(t, err)
+	require.Equal(t, unleashv1.ReleaseChannelPhaseRolling, reload().Status.Phase)
+	require.NotContains(t, reload().Status.InstanceImages, "new")
+
+	_, err = reconciler.executeRollingPhase(context.Background(), reload(), log)
+	require.NoError(t, err)
+	assert.Equal(t, newerImage, reload().Status.InstanceImages["new"])
 }

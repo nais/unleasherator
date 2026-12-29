@@ -107,12 +107,15 @@ func deployedImages(instances []unleashv1.Unleash) []string {
 }
 
 // instanceImage returns the image an instance runs, or the one it was last
-// assigned when its own status has been lost.
+// assigned when its own status has been lost. An assignment to the baseline also
+// wins over its status: that is a rollback the instance has not picked up yet.
 func instanceImage(releaseChannel *unleashv1.ReleaseChannel, instance *unleashv1.Unleash) string {
-	if image := instance.Status.ResolvedReleaseChannelImage; image != "" {
-		return image
+	resolved := instance.Status.ResolvedReleaseChannelImage
+	assigned := releaseChannel.Status.InstanceImages[instance.Name]
+	if resolved == "" || (assigned != "" && assigned == releaseChannel.Status.PreviousImage) {
+		return assigned
 	}
-	return releaseChannel.Status.InstanceImages[instance.Name]
+	return resolved
 }
 
 func anyInstanceOnImage(releaseChannel *unleashv1.ReleaseChannel, instances []unleashv1.Unleash, image string) bool {
