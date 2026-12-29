@@ -286,3 +286,26 @@ func TestStaleCanaryPassDoesNotOpenRollingBatch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, newerImage, reload().Status.InstanceImages["a"])
 }
+
+func TestNewRolloutKeepsPendingRollbackBaseline(t *testing.T) {
+	reconciler, reload := canaryFixture(t,
+		unleashv1.ReleaseChannelStatus{
+			Phase:          unleashv1.ReleaseChannelPhaseIdle,
+			PreviousImage:  olderImage,
+			InstanceImages: map[string]string{"a": olderImage, "c": olderImage},
+		},
+		instanceRunning("a", canaryRunsImage),
+		canaryRunning("c", canaryRunsImage),
+	)
+	log := ctrl.Log.WithName("test")
+
+	_, err := reconciler.executeIdlePhase(context.Background(), reload(), log)
+	require.NoError(t, err)
+	require.Equal(t, unleashv1.ReleaseChannelPhaseCanary, reload().Status.Phase)
+	_, err = reconciler.executeCanaryPhase(context.Background(), reload(), log)
+	require.NoError(t, err)
+
+	assert.Equal(t, olderImage, reload().Status.PreviousImage)
+	assert.Equal(t, olderImage, reload().Status.InstanceImages["a"])
+	assert.Equal(t, newerImage, reload().Status.InstanceImages["c"])
+}

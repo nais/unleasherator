@@ -1540,6 +1540,12 @@ func (r *ReleaseChannelReconciler) ensurePreviousImageTracked(
 		return false, nil
 	}
 
+	// Instances with a pending rollback still report the failed image, which must
+	// not replace the baseline they are on their way back to.
+	if previous := releaseChannel.Status.PreviousImage; previous != "" && anyInstanceOnImage(releaseChannel, targetInstances, previous) {
+		return false, nil
+	}
+
 	// Only an image the whole fleet agrees on is a usable rollback baseline.
 	// Taking the first resolved image out of an unordered List picked a baseline
 	// by List order whenever instances disagreed, which could send every instance
