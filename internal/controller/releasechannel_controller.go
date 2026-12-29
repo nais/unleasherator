@@ -1753,7 +1753,8 @@ func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releas
 		desiredImages[instance.ObjectMeta.Name] = targetImage
 	}
 
-	imageChanged := false
+	checkedPhase := releaseChannel.Status.Phase
+	rolloutChanged := false
 
 	// Use RetryOnConflict for robust conflict handling
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -1763,10 +1764,10 @@ func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releas
 			return err
 		}
 
-		// The images and the rollout gates were evaluated for the old spec.image.
+		// The images and the rollout gates were evaluated for the old spec.image and phase.
 		// Assigning them now would leave a batch waiting for an image it never got.
-		if fresh.Spec.Image != checkedImage {
-			imageChanged = true
+		if fresh.Spec.Image != checkedImage || fresh.Status.Phase != checkedPhase {
+			rolloutChanged = true
 			return nil
 		}
 
@@ -1827,12 +1828,12 @@ func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releas
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to update ReleaseChannel status: %w", err)
 	}
-	if imageChanged {
-		// Callers requeue on conflict, which re-evaluates the rollout for the new image.
+	if rolloutChanged {
+		// Callers requeue on conflict, which re-evaluates the rollout.
 		return ctrl.Result{}, apierrors.NewConflict(
 			unleashv1.GroupVersion.WithResource("releasechannels").GroupResource(),
 			releaseChannel.Name,
-			errors.New("spec.image changed while assigning images"),
+			errors.New("spec.image or the rollout phase changed while assigning images"),
 		)
 	}
 

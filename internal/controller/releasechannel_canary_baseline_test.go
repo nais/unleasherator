@@ -7,12 +7,15 @@ import (
 	unleashv1 "github.com/nais/unleasherator/api/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const canaryRunsImage = "europe-north1-docker.pkg.dev/nais-io/nais/images/unleash-v7:v7-7.5.2-c0ffee1"
@@ -251,4 +254,35 @@ func TestNewCanaryInstanceGetsTargetDuringCanary(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, newerImage, reload().Status.InstanceImages["c"])
+}
+
+func TestStaleCanaryPassDoesNotOpenRollingBatch(t *testing.T) {
+	reconciler, reload := canaryFixture(t,
+		unleashv1.ReleaseChannelStatus{Phase: unleashv1.ReleaseChannelPhaseCanary, PreviousImage: deployedImage},
+		instanceRunning("a", deployedImage),
+		canaryRunning("c", newerImage),
+	)
+	// The channel moves to Rolling while a pass that still read Canary assigns images.
+	moved := false
+	reconciler.Client = interceptor.NewClient(reconciler.Client.(client.WithWatch), interceptor.Funcs{
+		SubResourceUpdate: func(ctx context.Context, c client.Client, subResource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			if !moved {
+				moved = true
+				live := reload()
+				live.Status.Phase = unleashv1.ReleaseChannelPhaseRolling
+				require.NoError(t, c.Status().Update(ctx, live))
+				return apierrors.NewConflict(schema.GroupResource{Resource: "releasechannels"}, obj.GetName(), nil)
+			}
+			return c.SubResource(subResource).Update(ctx, obj, opts...)
+		},
+	})
+	log := ctrl.Log.WithName("test")
+
+	_, err := reconciler.executeCanaryPhase(context.Background(), reload(), log)
+	require.True(t, apierrors.IsConflict(err), "the pass must be requeued, got %v", err)
+	require.Nil(t, reload().Status.ActiveBatch)
+
+	_, err = reconciler.executeRollingPhase(context.Background(), reload(), log)
+	require.NoError(t, err)
+	assert.Equal(t, newerImage, reload().Status.InstanceImages["a"])
 }
