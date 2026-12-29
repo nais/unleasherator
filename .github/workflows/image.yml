@@ -237,3 +237,12 @@ jobs:
             -t ${GAR_IMAGE}:sha-${SHA} \
             ${IMAGE}:sha-${SHA}-amd64 \
             ${IMAGE}:sha-${SHA}-arm64
+      - name: Resolve image digest
+        id: digest
+        run: |
+          digest=$(docker buildx imagetools inspect "${{ env.GAR_REGISTRY }}/unleasherator:${{ needs.meta.outputs.version }}" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Generate SBOM, attest and sign image
+        uses: nais/attest-sign@bd2c77d4b9823efbb63458e643ea4d5acab15734 # ratchet:nais/attest-sign@v2
+        with:
+          image_ref: ${{ env.GAR_REGISTRY }}/unleasherator@${{ steps.digest.outputs.digest }}
