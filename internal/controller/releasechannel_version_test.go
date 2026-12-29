@@ -499,7 +499,7 @@ func TestDeployToInstancesStampsLastDeployTime(t *testing.T) {
 		Recorder: record.NewFakeRecorder(20),
 	}
 
-	_, err := reconciler.deployToInstances(context.Background(), releaseChannel, releaseChannel.Spec.Image,
+	_, err := reconciler.deployToInstances(context.Background(), releaseChannel, releaseChannel.Spec.Image, releaseChannel.Status.Phase,
 		[]unleashv1.Unleash{instance}, ctrl.Log.WithName("test"))
 	require.NoError(t, err)
 

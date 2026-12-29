@@ -1016,7 +1016,7 @@ func (r *ReleaseChannelReconciler) executeCanaryPhase(ctx context.Context, relea
 			"instances", len(targetInstances))
 		r.Recorder.Event(releaseChannel, "Warning", "BreakGlassRollout",
 			fmt.Sprintf("Assigning %s to all %d instances without progressive rollout gates", releaseChannel.Spec.Image, len(targetInstances)))
-		return r.deployToInstances(ctx, releaseChannel, checkedImage, targetInstances, log)
+		return r.deployToInstances(ctx, releaseChannel, checkedImage, unleashv1.ReleaseChannelPhaseCanary, targetInstances, log)
 	}
 
 	// Identify canary instances
@@ -1033,7 +1033,7 @@ func (r *ReleaseChannelReconciler) executeCanaryPhase(ctx context.Context, relea
 	// Deploy to ALL instances - canaries get new image, others keep the image they run
 	// The getExpectedImageForInstance function determines correct image per instance
 	assignable := r.canaryAssignableInstances(releaseChannel, targetInstances)
-	result, err := r.deployToInstances(ctx, releaseChannel, checkedImage, assignable, log)
+	result, err := r.deployToInstances(ctx, releaseChannel, checkedImage, unleashv1.ReleaseChannelPhaseCanary, assignable, log)
 	if err != nil {
 		if apierrors.IsConflict(err) {
 			return ctrl.Result{}, err
@@ -1186,7 +1186,7 @@ func (r *ReleaseChannelReconciler) executeRollingPhase(ctx context.Context, rele
 			"instances", len(targetInstances))
 		r.Recorder.Event(releaseChannel, "Warning", "BreakGlassRollout",
 			fmt.Sprintf("Assigning %s to all %d instances without rollout gates", releaseChannel.Spec.Image, len(targetInstances)))
-		return r.deployToInstances(ctx, releaseChannel, checkedImage, targetInstances, log)
+		return r.deployToInstances(ctx, releaseChannel, checkedImage, unleashv1.ReleaseChannelPhaseRolling, targetInstances, log)
 	}
 
 	if releaseChannel.Status.ActiveBatch == nil {
@@ -1325,7 +1325,7 @@ func (r *ReleaseChannelReconciler) executeRollingPhase(ctx context.Context, rele
 	// Assigning the image and persisting ActiveBatch must happen together. Even
 	// if InstanceImages already contains the target, this may be an operator
 	// upgrade recovering a batch whose persisted state predates ActiveBatch.
-	result, err := r.deployToInstances(ctx, releaseChannel, checkedImage, batch, log)
+	result, err := r.deployToInstances(ctx, releaseChannel, checkedImage, unleashv1.ReleaseChannelPhaseRolling, batch, log)
 	if err != nil {
 		if apierrors.IsConflict(err) {
 			return ctrl.Result{}, err
@@ -1749,7 +1749,7 @@ func recoverActiveBatch(instances []unleashv1.Unleash, releaseChannel *unleashv1
 
 // deployToInstances updates InstanceImages map - Unleash controllers pull from this (unidirectional).
 // checkedImage is the spec.image that passed the downgrade check; any other spec.image returns a conflict.
-func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releaseChannel *unleashv1.ReleaseChannel, checkedImage unleashv1.UnleashImage, instances []unleashv1.Unleash, log logr.Logger) (ctrl.Result, error) {
+func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releaseChannel *unleashv1.ReleaseChannel, checkedImage unleashv1.UnleashImage, checkedPhase unleashv1.ReleaseChannelPhase, instances []unleashv1.Unleash, log logr.Logger) (ctrl.Result, error) {
 	log.Info("Coordinating deployment by updating InstanceImages map", "instances", len(instances), "phase", releaseChannel.Status.Phase)
 
 	// Build the desired instance images map from instances
@@ -1759,7 +1759,6 @@ func (r *ReleaseChannelReconciler) deployToInstances(ctx context.Context, releas
 		desiredImages[instance.ObjectMeta.Name] = targetImage
 	}
 
-	checkedPhase := releaseChannel.Status.Phase
 	rolloutChanged := false
 
 	// Use RetryOnConflict for robust conflict handling

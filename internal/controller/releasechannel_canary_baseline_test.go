@@ -309,3 +309,23 @@ func TestNewRolloutKeepsPendingRollbackBaseline(t *testing.T) {
 	assert.Equal(t, olderImage, reload().Status.InstanceImages["a"])
 	assert.Equal(t, newerImage, reload().Status.InstanceImages["c"])
 }
+
+func TestStaleCanaryPassIsRefusedAfterBaselineCapture(t *testing.T) {
+	reconciler, reload := canaryFixture(t,
+		unleashv1.ReleaseChannelStatus{Phase: unleashv1.ReleaseChannelPhaseCanary},
+		instanceRunning("a", deployedImage),
+		canaryRunning("c", deployedImage),
+	)
+	stale := reload()
+	live := reload()
+	live.Status.Phase = unleashv1.ReleaseChannelPhaseRolling
+	require.NoError(t, reconciler.Status().Update(context.Background(), live))
+
+	// Capturing the baseline refreshes the stale channel to Rolling before images are assigned.
+	_, err := reconciler.executeCanaryPhase(context.Background(), stale, ctrl.Log.WithName("test"))
+	require.True(t, apierrors.IsConflict(err), "the pass must be requeued, got %v", err)
+
+	require.Equal(t, deployedImage, reload().Status.PreviousImage)
+	assert.Nil(t, reload().Status.ActiveBatch)
+	assert.Empty(t, reload().Status.InstanceImages)
+}
